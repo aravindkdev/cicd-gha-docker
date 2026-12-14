@@ -1,22 +1,13 @@
-# Multi-stage build for .NET 8
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS base
-WORKDIR /app
-EXPOSE 80
-EXPOSE 443
-
-# Use your exact .NET SDK version
-FROM mcr.microsoft.com/dotnet/sdk:8.0.413 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-alpine3.25 AS build
 WORKDIR /src
-COPY ["api.csproj", "."]
-RUN dotnet restore "./api.csproj"
+COPY api.csproj packages.lock.json ./
+RUN dotnet restore --locked-mode
 COPY . .
-WORKDIR "/src/."
-RUN dotnet build "api.csproj" -c Release -o /app/build
+RUN dotnet publish --configuration Release --no-restore --output /out /p:UseAppHost=false
 
-FROM build AS publish
-RUN dotnet publish "api.csproj" -c Release -o /app/publish /p:UseAppHost=false
-
-FROM base AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-alpine3.25 AS runtime
 WORKDIR /app
-COPY --from=publish /app/publish .
+COPY --from=build /out/ ./
+USER $APP_UID
+EXPOSE 8080
 ENTRYPOINT ["dotnet", "api.dll"]

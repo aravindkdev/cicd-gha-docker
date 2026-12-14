@@ -2,165 +2,214 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop]
   pull_request:
-    branches: [ main ]
+    branches: [main, develop]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
 env:
-  REGISTRY: docker.io
-  FRONTEND_IMAGE_NAME: ayzeysdev/cicd-frontend
-  API_IMAGE_NAME: ayzeysdev/cicd-api
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
-  # Build and Test Jobs
-  test-frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22.18.0'
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v2
-        with:
-          version: '10.14.0'
-          
-      - name: Create .npmrc for CI
-        run: echo "node-linker=hoisted" > .npmrc
-
-      - name: Install dependencies (from root)
-        run: pnpm install --frozen-lockfile
-
-      - name: Run linting
-        run: pnpm --filter frontend lint
-
-      - name: Type check
-        run: pnpm --filter frontend type-check
-
-      - name: Build frontend
-        run: pnpm --filter frontend build
-
-  test-api:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v3
-        with:
-          dotnet-version: '8.0.413'
-
-      - name: Restore dependencies
-        run: dotnet restore ./apps/api
-
-      - name: Build API
-        run: dotnet build ./apps/api --configuration Release --no-restore
-
-      - name: Run tests (if any)
-        run: dotnet test ./apps/api --configuration Release --no-build --verbosity normal
-
-  # Docker Build and Push Jobs
-  build-and-push:
-    needs: [test-frontend, test-api]
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
-    
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Extract metadata for frontend
-        id: meta-frontend
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.FRONTEND_IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=sha,prefix={{branch}}-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Extract metadata for API
-        id: meta-api
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.API_IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=sha,prefix={{branch}}-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push frontend image
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: ./apps/frontend/Dockerfile
-          push: true
-          tags: ${{ steps.meta-frontend.outputs.tags }}
-          labels: ${{ steps.meta-frontend.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build and push API image
-        uses: docker/build-push-action@v5
-        with:
-          context: ./apps/api
-          file: ./apps/api/Dockerfile
-          push: true
-          tags: ${{ steps.meta-api.outputs.tags }}
-          labels: ${{ steps.meta-api.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  # Security Scanning
-  security-scan:
-    needs: [build-and-push]
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
-      security-events: write # Required to upload SARIF results
-      actions: read          # Required for private repositories
-      contents: read         # Required to checkout the code
-    
+      contents: read
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Run Trivy vulnerability scanner on frontend
-        uses: aquasecurity/trivy-action@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          image-ref: '${{ env.FRONTEND_IMAGE_NAME }}:latest'
-          format: 'sarif'
-          output: 'trivy-frontend-results.sarif'
-
-      - name: Run Trivy vulnerability scanner on API
-        uses: aquasecurity/trivy-action@master
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          image-ref: '${{ env.API_IMAGE_NAME }}:latest'
-          format: 'sarif'
-          output: 'trivy-api-results.sarif'
-
-      - name: Upload frontend scan results
-        uses: github/codeql-action/upload-sarif@v3
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          sarif_file: 'trivy-frontend-results.sarif'
+          standalone: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter frontend lint
+      - run: pnpm --filter frontend type-check
+      - run: pnpm --filter frontend build
+      - run: pnpm --filter frontend test
+
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --configuration Release --no-restore
+      - run: dotnet test tests/Api.Tests --configuration Release --no-build --settings tests/Api.Tests/tests.runsettings
+
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install checksum-verified scanners
+        id: tools
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p bin
+          curl --fail --silent --show-error --location --retry 3 --output gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --output trivy.tar.gz \
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          sha256sum --check <<'CHECKSUMS'
+          551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz
+          c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz
+          CHECKSUMS
+          tar -xzf gitleaks.tar.gz -C bin gitleaks
+          tar -xzf trivy.tar.gz -C bin trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Scan Git history for secrets
+        run: gitleaks git --redact=100 --no-banner --exit-code=1 --log-opts="--all"
+      - name: Scan application dependencies
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sarif"
+          trivy fs --scanners vuln --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 \
+            --format sarif --output "$RUNNER_TEMP/sarif/dependencies.sarif" .
+      - name: Build local images
+        id: build
+        env:
+          BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          SOURCE_REVISION: ${{ github.sha }}
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          db_password=$(openssl rand -hex 24)
+          echo "::add-mask::$db_password"
+          echo "POSTGRES_PASSWORD=$db_password" >> "$GITHUB_ENV"
+          export POSTGRES_PASSWORD="$db_password"
+          docker compose config --quiet
+          docker compose build --pull
+      - name: Test the images with PostgreSQL
+        run: |
+          docker compose up --no-build --pull never --wait --wait-timeout 90
+          ./scripts/smoke-test.sh
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - name: Scan frontend image
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
+            --format sarif --output "$RUNNER_TEMP/sarif/frontend.sarif" cicd-frontend:local
+      - name: Scan API image
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
+            --format sarif --output "$RUNNER_TEMP/sarif/api.sarif" cicd-api:local
+      - name: Scan PostgreSQL image
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
+            --format sarif --output "$RUNNER_TEMP/sarif/postgres.sarif" cicd-postgres:local
+      - name: Save scan reports
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-sarif
+          path: ${{ runner.temp }}/sarif/*.sarif
+          retention-days: 7
+          overwrite: true
+      - name: Export verified images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save --output "$RUNNER_TEMP/verified-images.tar" cicd-frontend:local cicd-api:local
+      - name: Transfer verified images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/verified-images.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: Stop smoke test services
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        run: docker compose down --volumes
+
+  report:
+    needs: verify
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (github.event.repository.private == false || vars.ENABLE_CODE_SCANNING == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trivy-sarif
+          path: sarif
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: ${{ !cancelled() && hashFiles('sarif/dependencies.sarif') != '' }}
+        with:
+          sarif_file: sarif/dependencies.sarif
+          category: dependencies
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: ${{ !cancelled() && hashFiles('sarif/frontend.sarif') != '' }}
+        with:
+          sarif_file: sarif/frontend.sarif
           category: frontend
-
-      - name: Upload API scan results
-        uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: ${{ !cancelled() && hashFiles('sarif/api.sarif') != '' }}
         with:
-          sarif_file: 'trivy-api-results.sarif'
+          sarif_file: sarif/api.sarif
           category: api
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: ${{ !cancelled() && hashFiles('sarif/postgres.sarif') != '' }}
+        with:
+          sarif_file: sarif/postgres.sarif
+          category: postgres
+
+  publish:
+    needs: [frontend, api, verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}
+      - name: Publish verified images to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker load --input "$RUNNER_TEMP/verified-images.tar"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          repository="${GITHUB_REPOSITORY,,}"
+          tag="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for service in frontend api; do
+            image="ghcr.io/$repository-$service:$tag"
+            docker tag "cicd-$service:local" "$image"
+            docker push "$image"
+          done

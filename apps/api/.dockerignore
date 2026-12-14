@@ -1,0 +1,10 @@
+**
+!api.csproj
+!packages.lock.json
+!*.cs
+!Controllers/
+!Controllers/**
+!appsettings.json
+!appsettings.Development.json
+
+**/.env*

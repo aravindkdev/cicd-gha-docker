@@ -1,2 +1,5 @@
 packages:
   - 'apps/*'
+
+# Keep a single YAML document for GitHub's dependency graph.
+pmOnFail: ignore
