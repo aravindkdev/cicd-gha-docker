@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405-alpine3.25 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101-alpine3.25 AS build
 WORKDIR /src
 COPY api.csproj packages.lock.json ./
 RUN dotnet restore --locked-mode
