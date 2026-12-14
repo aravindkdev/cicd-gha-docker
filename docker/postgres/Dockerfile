@@ -1,4 +1,4 @@
-FROM postgres:16.16-alpine3.25
+FROM postgres:19.0-alpine3.25
 
 # Keep the upstream initialization and use Alpine's privilege-drop helper.
 RUN grep -Fq 'exec gosu postgres' /usr/local/bin/docker-entrypoint.sh \
