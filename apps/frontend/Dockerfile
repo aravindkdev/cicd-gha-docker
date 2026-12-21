@@ -8,7 +8,7 @@ RUN npm install --global "pnpm@$(node -p 'require("./package.json").packageManag
 COPY apps/frontend/ apps/frontend/
 RUN pnpm --filter frontend build
 
-FROM alpine:3.25.0 AS runtime
+FROM alpine:3.25.1 AS runtime
 RUN apk add --no-cache ca-certificates libstdc++ \
     && addgroup -g 1000 node && adduser -D -u 1000 -G node node
 WORKDIR /app
