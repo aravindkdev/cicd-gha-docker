@@ -1,4 +1,4 @@
-FROM node:24.24.0-alpine3.25 AS build
+FROM node:26.15.1-alpine3.25 AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
